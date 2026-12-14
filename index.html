@@ -21,6 +21,28 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
+/* ===== THÔNG SỐ (đơn vị: mét) - sửa ở đây ===== */
+const P = {
+  modW: 1.303,      // chiều rộng tấm pin
+  modL: 2.384,      // chiều dài tấm pin
+  modT: 0.035,      // độ dày tấm pin
+  frameW: 0.035,    // bề rộng viền khung nhôm
+  cellsX: 6,        // số cell theo chiều rộng tấm
+  cellsY: 24,       // số cell theo chiều dài tấm
+  cols: 28,         // số tấm theo chiều dài bàn (28)
+  rows: 2,          // số hàng tấm (2P = 2 hàng dọc)
+  gap: 0.02,        // khe hở giữa các tấm
+  tilt: 10,         // góc nghiêng (độ)
+  lowEdge: 0.8,     // cao độ mép dưới tấm pin so với đất
+  frames: 8,        // số khung cột dọc theo bàn
+  overhang: 0.4,    // đoạn tấm pin vươn ra ngoài khung cột đầu/cuối
+  purlinW: 0.06, purlinH: 0.08,   // xà gồ
+  beamW: 0.08,   beamH: 0.12,     // dầm
+  postSize: 0.1,                  // cột vuông
+  footR: 0.22, footH: 0.3         // móng trụ
+};
+/* ============================================== */
+
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(devicePixelRatio);
@@ -29,39 +51,141 @@ renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xc9dbe8);
 
-const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500);
-camera.position.set(25, 12, 25);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 800);
+camera.position.set(18, 7, 22);
 
 const controls = new OrbitControls(camera, canvas);
-controls.target.set(0, 1, 0);
+controls.target.set(0, 1.2, 0);
 controls.enableDamping = true;
 
-// Ánh sáng
 scene.add(new THREE.HemisphereLight(0xffffff, 0xb08850, 0.9));
 const sun = new THREE.DirectionalLight(0xffffff, 1.5);
-sun.position.set(20, 30, 10);
+sun.position.set(20, 30, 20);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40 });
+sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.bias = -0.0005;
+Object.assign(sun.shadow.camera, { left: -35, right: 35, top: 35, bottom: -35, far: 140 });
 scene.add(sun);
 
-// Mặt đất
 const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(400, 400),
+  new THREE.PlaneGeometry(600, 600),
   new THREE.MeshStandardMaterial({ color: 0xd2a566 })
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
 
-// Khối thử (sẽ thay bằng bàn pin ở bước 2)
-const box = new THREE.Mesh(
-  new THREE.BoxGeometry(4, 0.1, 2),
-  new THREE.MeshStandardMaterial({ color: 0x2b3a55 })
-);
-box.position.y = 2;
-box.castShadow = true;
-scene.add(box);
+/* Texture mặt tấm pin: lưới cell + busbar */
+function makeCellTexture() {
+  const w = 512, h = Math.round(512 * (P.modL - 2 * P.frameW) / (P.modW - 2 * P.frameW));
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = '#9fb0cc';              // nền khe giữa các cell
+  g.fillRect(0, 0, w, h);
+  const m = 8;                          // lề kính
+  const cw = (w - 2 * m) / P.cellsX;
+  const ch = (h - 2 * m) / P.cellsY;
+  for (let i = 0; i < P.cellsX; i++) {
+    for (let j = 0; j < P.cellsY; j++) {
+      const x = m + i * cw + 2, y = m + j * ch + 2;
+      const grad = g.createLinearGradient(x, y, x + cw, y + ch);
+      grad.addColorStop(0, '#1d3a7a');
+      grad.addColorStop(1, '#0f2352');
+      g.fillStyle = grad;
+      g.fillRect(x, y, cw - 4, ch - 4);
+      // busbar
+      g.strokeStyle = 'rgba(190,205,235,0.55)';
+      g.lineWidth = 1;
+      for (let b = 1; b <= 3; b++) {
+        const bx = x + (cw - 4) * b / 4;
+        g.beginPath(); g.moveTo(bx, y); g.lineTo(bx, y + ch - 4); g.stroke();
+      }
+    }
+  }
+  // đường chia đôi tấm (half-cut)
+  g.fillStyle = '#9fb0cc';
+  g.fillRect(m, h / 2 - 3, w - 2 * m, 6);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+
+/* Vật liệu */
+const matGlass = new THREE.MeshStandardMaterial({ map: makeCellTexture(), metalness: 0.3, roughness: 0.25 });
+const matFrame = new THREE.MeshStandardMaterial({ color: 0xcfd3d9, metalness: 0.8, roughness: 0.35 });
+const matSteel = new THREE.MeshStandardMaterial({ color: 0x3a4350, metalness: 0.6, roughness: 0.5 });
+const matConc  = new THREE.MeshStandardMaterial({ color: 0x9d9d98, roughness: 0.95 });
+
+function addBox(parent, w, h, d, mat, x, y, z) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  m.castShadow = true; m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+/* Kích thước bàn */
+const th = THREE.MathUtils.degToRad(P.tilt);
+const L = P.cols * P.modW + (P.cols - 1) * P.gap;          // chiều dài bàn (trục X)
+const D = P.rows * P.modL + (P.rows - 1) * P.gap;          // chiều sâu theo mặt nghiêng
+const hc = P.lowEdge + (D / 2) * Math.sin(th);             // cao độ tâm mặt pin
+
+/* Nhóm nghiêng: mép Nam (z+) thấp, mép Bắc (z-) cao */
+const tilted = new THREE.Group();
+tilted.position.set(0, hc, 0);
+tilted.rotation.x = th;
+scene.add(tilted);
+
+/* 1. Tấm pin: khung nhôm + mặt kính có cell */
+const glassGeo = new THREE.PlaneGeometry(P.modW - 2 * P.frameW, P.modL - 2 * P.frameW);
+for (let j = 0; j < P.rows; j++) {
+  for (let i = 0; i < P.cols; i++) {
+    const x = -L / 2 + P.modW / 2 + i * (P.modW + P.gap);
+    const z = -D / 2 + P.modL / 2 + j * (P.modL + P.gap);
+    addBox(tilted, P.modW, P.modT, P.modL, matFrame, x, 0, z);
+    const glass = new THREE.Mesh(glassGeo, matGlass);
+    glass.rotation.x = -Math.PI / 2;
+    glass.position.set(x, P.modT / 2 + 0.002, z);
+    glass.receiveShadow = true;
+    tilted.add(glass);
+  }
+}
+
+/* 2. Xà gồ: 2 thanh dưới mỗi hàng tấm */
+const yPurlin = -(P.modT / 2 + P.purlinH / 2);
+for (let j = 0; j < P.rows; j++) {
+  const z0 = -D / 2 + j * (P.modL + P.gap);
+  [0.25, 0.75].forEach(k => {
+    addBox(tilted, L, P.purlinH, P.purlinW, matSteel, 0, yPurlin, z0 + P.modL * k);
+  });
+}
+
+/* 3. Dầm + cột + móng tại mỗi khung */
+const yBeam = -(P.modT / 2 + P.purlinH + P.beamH / 2);
+const yBeamBottom = -(P.modT / 2 + P.purlinH + P.beamH);
+const span = (L - 2 * P.overhang) / (P.frames - 1);
+const postZ = [D / 2 - 0.8, -D / 2 + 0.8];                 // cột trước (thấp) và cột sau (cao)
+
+for (let f = 0; f < P.frames; f++) {
+  const x = -L / 2 + P.overhang + f * span;
+
+  addBox(tilted, P.beamW, P.beamH, D, matSteel, x, yBeam, 0);
+
+  postZ.forEach(zl => {
+    const yTop = hc + yBeamBottom * Math.cos(th) - zl * Math.sin(th);
+    const zWorld = yBeamBottom * Math.sin(th) + zl * Math.cos(th);
+
+    const h = yTop;
+    addBox(scene, P.postSize, h, P.postSize, matSteel, x, h / 2, zWorld);
+
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(P.footR, P.footR * 1.1, P.footH, 24), matConc);
+    foot.position.set(x, P.footH / 2, zWorld);
+    foot.castShadow = true; foot.receiveShadow = true;
+    scene.add(foot);
+  });
+}
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
